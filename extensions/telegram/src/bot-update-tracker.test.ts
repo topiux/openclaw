@@ -223,4 +223,107 @@ describe("createTelegramUpdateTracker", () => {
     tracker.finishUpdate(accepted.update, { completed: true });
     expect(tracker.shouldSkipHandlerDispatch(updateCtx(301))).toBe(true);
   });
+
+  describe("onUpdateAccepted (immediate callback before agent dispatch)", () => {
+    it("fires immediately on beginUpdate before agent dispatch or persistence", async () => {
+      const onUpdateAccepted = vi.fn();
+      const onAcceptedUpdateId = vi.fn();
+      const tracker = createTelegramUpdateTracker({
+        initialUpdateId: 100,
+        ackPolicy: "after_agent_dispatch",
+        onAcceptedUpdateId,
+        onUpdateAccepted,
+      });
+
+      const update101 = tracker.beginUpdate(updateCtx(101));
+      expect(update101.accepted).toBe(true);
+
+      // onUpdateAccepted fires synchronously in beginUpdate
+      expect(onUpdateAccepted).toHaveBeenCalledWith(101);
+      expect(onUpdateAccepted).toHaveBeenCalledTimes(1);
+
+      // onAcceptedUpdateId has NOT fired yet (still waiting for agent dispatch)
+      await flushTrackerMicrotasks();
+      expect(onAcceptedUpdateId).not.toHaveBeenCalled();
+
+      // After agent dispatch, onAcceptedUpdateId fires
+      if (!update101.accepted) throw new Error("expected accepted");
+      tracker.finishUpdate(update101.update, { completed: true });
+      await flushTrackerMicrotasks();
+      expect(onAcceptedUpdateId).toHaveBeenCalledWith(101);
+    });
+
+    it("fires once per accepted update even with multiple accepts", async () => {
+      const onUpdateAccepted = vi.fn();
+      const tracker = createTelegramUpdateTracker({
+        initialUpdateId: 100,
+        onUpdateAccepted,
+      });
+
+      tracker.beginUpdate(updateCtx(101));
+      tracker.beginUpdate(updateCtx(102));
+      tracker.beginUpdate(updateCtx(103));
+
+      expect(onUpdateAccepted).toHaveBeenCalledTimes(3);
+      expect(onUpdateAccepted).toHaveBeenNthCalledWith(1, 101);
+      expect(onUpdateAccepted).toHaveBeenNthCalledWith(2, 102);
+      expect(onUpdateAccepted).toHaveBeenNthCalledWith(3, 103);
+    });
+
+    it("does not fire for skipped/duplicate updates", () => {
+      const onUpdateAccepted = vi.fn();
+      const tracker = createTelegramUpdateTracker({
+        initialUpdateId: 200,
+        onUpdateAccepted,
+      });
+
+      // update_id <= initialUpdateId is skipped
+      const skipped = tracker.beginUpdate(updateCtx(199));
+      expect(skipped.accepted).toBe(false);
+      expect(onUpdateAccepted).not.toHaveBeenCalled();
+
+      // First acceptance
+      tracker.beginUpdate(updateCtx(201));
+      expect(onUpdateAccepted).toHaveBeenCalledTimes(1);
+
+      // Duplicate is skipped
+      const dup = tracker.beginUpdate(updateCtx(201));
+      expect(dup.accepted).toBe(false);
+      expect(onUpdateAccepted).toHaveBeenCalledTimes(1);
+    });
+
+    it("prevents cycle-restart duplicates: restarted tracker initialized from onUpdateAccepted value rejects in-flight update", () => {
+      // Simulates the monitor.ts pattern: track highestAcceptedUpdateId via
+      // onUpdateAccepted and pass it as initialUpdateId for the restarted cycle.
+      let highestAcceptedUpdateId: number | null = 100;
+      const firstTracker = createTelegramUpdateTracker({
+        initialUpdateId: highestAcceptedUpdateId,
+        ackPolicy: "after_agent_dispatch",
+        onAcceptedUpdateId: vi.fn(), // persistence callback — not yet called
+        onUpdateAccepted: (id) => {
+          if (highestAcceptedUpdateId === null || id > highestAcceptedUpdateId) {
+            highestAcceptedUpdateId = id;
+          }
+        },
+      });
+
+      // Update 101 accepted, agent still running (no finishUpdate yet)
+      const update101 = firstTracker.beginUpdate(updateCtx(101));
+      expect(update101.accepted).toBe(true);
+      expect(highestAcceptedUpdateId).toBe(101);
+
+      // Polling cycle restarts before agent dispatch completes
+      // (persistence callback not called yet — lastUpdateId still 100)
+      // BUT getLastUpdateId() now returns highestAcceptedUpdateId = 101
+      const restartedTracker = createTelegramUpdateTracker({
+        initialUpdateId: highestAcceptedUpdateId, // 101, not 100
+        ackPolicy: "after_agent_dispatch",
+      });
+
+      // Telegram resends update 101 — should be rejected by the restarted tracker
+      const replayResult = restartedTracker.beginUpdate(updateCtx(101));
+      expect(replayResult.accepted).toBe(false);
+      expect(replayResult.reason).toBe("accepted-watermark");
+    });
+  });
 });

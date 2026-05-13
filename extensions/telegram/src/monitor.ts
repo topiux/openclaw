@@ -244,6 +244,24 @@ export async function monitorTelegramProvider(opts: MonitorTelegramOpts = {}) {
         );
       }
 
+      // Track the highest update ID accepted in-memory (before agent dispatch
+      // and before persistence). This is used as the initial offset for new
+      // polling cycle bot instances so that a cycle restart during an active
+      // agent turn does not re-dispatch the same update. Unlike lastUpdateId
+      // (which is only advanced after agent dispatch completes), this is
+      // updated eagerly on accept to close the duplicate-dispatch window.
+      let highestAcceptedUpdateId: number | null = lastUpdateId;
+
+      const onUpdateAccepted = (updateId: number) => {
+        const normalized = normalizePersistedUpdateId(updateId);
+        if (normalized === null) {
+          return;
+        }
+        if (highestAcceptedUpdateId === null || normalized > highestAcceptedUpdateId) {
+          highestAcceptedUpdateId = normalized;
+        }
+      };
+
       const persistUpdateId = async (updateId: number) => {
         const normalizedUpdateId = normalizePersistedUpdateId(updateId);
         if (normalizedUpdateId === null) {
@@ -284,8 +302,9 @@ export async function monitorTelegramProvider(opts: MonitorTelegramOpts = {}) {
         botInfo: opts.botInfo,
         abortSignal: opts.abortSignal,
         runnerOptions: createTelegramRunnerOptions(cfg),
-        getLastUpdateId: () => lastUpdateId,
+        getLastUpdateId: () => highestAcceptedUpdateId,
         persistUpdateId,
+        onUpdateAccepted,
         log,
         telegramTransport,
         createTelegramTransport: createTelegramTransportForPolling,

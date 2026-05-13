@@ -24,6 +24,13 @@ export type TelegramBotOptions = {
   updateOffset?: {
     lastUpdateId?: number | null;
     onUpdateId?: (updateId: number) => void | Promise<void>;
+    /**
+     * Called immediately when an update is accepted into the tracker (before
+     * agent dispatch). Use this to track the highest in-memory accepted update
+     * ID so that restarted polling cycles do not re-dispatch already-accepted
+     * updates.
+     */
+    onUpdateAccepted?: (updateId: number) => void;
   };
   testTimings?: {
     mediaGroupFlushMs?: number;

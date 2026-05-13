@@ -374,6 +374,9 @@ export function createTelegramBotCore(
     ...(typeof opts.updateOffset?.onUpdateId === "function"
       ? { onAcceptedUpdateId: opts.updateOffset.onUpdateId }
       : {}),
+    ...(typeof opts.updateOffset?.onUpdateAccepted === "function"
+      ? { onUpdateAccepted: opts.updateOffset.onUpdateAccepted }
+      : {}),
     onPersistError: (err) => {
       runtime.error?.(`telegram: failed to persist update watermark: ${formatErrorMessage(err)}`);
     },

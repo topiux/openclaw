@@ -16,6 +16,13 @@ type TelegramUpdateTrackerOptions = {
   initialUpdateId?: number | null;
   ackPolicy?: MessageAckPolicy;
   onAcceptedUpdateId?: PersistUpdateId;
+  /**
+   * Called immediately when an update is accepted into the tracker (before
+   * agent dispatch and before any persistence). Use this to track the highest
+   * in-memory accepted update ID across polling cycle restarts so that
+   * restarted cycles do not re-dispatch already-accepted updates.
+   */
+  onUpdateAccepted?: (updateId: number) => void;
   onPersistError?: (error: unknown) => void;
   onSkip?: (key: string) => void;
 };
@@ -187,6 +194,7 @@ export function createTelegramUpdateTracker(options: TelegramUpdateTrackerOption
     if (typeof updateId === "number") {
       pendingUpdateIds.add(updateId);
       acceptUpdateId(updateId);
+      options.onUpdateAccepted?.(updateId);
       receiveContext = createMessageReceiveContext({
         id: updateKey ?? `telegram:update:${updateId}`,
         channel: "telegram",

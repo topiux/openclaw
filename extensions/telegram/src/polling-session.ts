@@ -72,6 +72,8 @@ type TelegramPollingSessionOpts = {
   runnerOptions: RunOptions<unknown>;
   getLastUpdateId: () => number | null;
   persistUpdateId: (updateId: number) => Promise<void>;
+  /** Called immediately when an update is accepted (before agent dispatch). */
+  onUpdateAccepted?: (updateId: number) => void;
   log: (line: string) => void;
   /** Pre-resolved Telegram transport to reuse across bot instances */
   telegramTransport?: TelegramTransport;
@@ -194,6 +196,7 @@ export class TelegramPollingSession {
         updateOffset: {
           lastUpdateId: this.opts.getLastUpdateId(),
           onUpdateId: this.opts.persistUpdateId,
+          onUpdateAccepted: this.opts.onUpdateAccepted,
         },
         telegramTransport,
       });
